@@ -31,9 +31,9 @@ const config = {
   anonymous: true,
   keys_direct: false,
   warp: {
-    enabled: false,
+    enabled: true,
     proxy_fallback: false,
-    pool_size: 2,
+    pool_size: 4,
     stack: 'ipv6',
     source_ipv6: '',
   },

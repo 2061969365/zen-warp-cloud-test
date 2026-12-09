@@ -207,7 +207,7 @@ start_gateway() {
   PORT="$PORT" ZEN_PORT="$ZEN_PORT" O2A_CONFIG="$O2A_CONFIG" \
     node "$ROOT/scripts/proxy.js" >>"$PX_STDIO" 2>&1 &
   PROXY_PID=$!
-  say "opencode2api pid=$GW_PID port=$ZEN_PORT; proxy pid=$PROXY_PID port=$PORT (WARP host egress)"
+  say "opencode2api pid=$GW_PID port=$ZEN_PORT; proxy pid=$PROXY_PID port=$PORT (builtin WARP)"
 }
 
 http_code() {
@@ -404,32 +404,21 @@ while [ "$attempt" -lt "$BOOT_TRIES" ]; do
   probe_once "$BOOT_BASE" 60
   v="$(verdict)"
   say "boot probe (local) #$attempt/$BOOT_TRIES -> $PROBE_CODE ($v)"
+  if [ "$v" = "ok" ]; then
+    boot_ok=1
+    break
+  fi
   case "$v" in
-    ok) boot_ok=1; break ;;
-    limit)
-      if [ "$attempt" -lt "$BOOT_TRIES" ]; then
-        warn "WARP 出口命中 429，重新注册出口并重试 (第 $attempt/$BOOT_TRIES 次)..."
-        try_warp_refresh || true
-        sleep 2
-      else
-        dump_boot_diag
-        rotate "起手本地探测 429（试了 $BOOT_TRIES 次）：${PROBE_BODY:0:200}" fast
-      fi
-      ;;
-    *)
-      if [ "$attempt" -ge "$BOOT_TRIES" ]; then
-        dump_boot_diag
-        rotate "起手本地探测 $BOOT_TRIES 次没拿到 200（最后一次 $PROBE_CODE）"
-      fi
-      sleep 2
-      ;;
+    limit) warn "内置 WARP 429，交给 opencode2api 换出口，继续服务" ;;
+    *) warn "起手探测 $PROBE_CODE（$v），继续服务让内置 WARP 自愈" ;;
   esac
+  sleep 2
 done
 if [ "$boot_ok" = "0" ]; then
-  rotate "起手探测 $BOOT_TRIES 次没拿到 200（最后一次 $PROBE_CODE）"
+  warn "起手探测 $BOOT_TRIES 次未 200，继续服务；内置 WARP 会在后台换出口"
 fi
 ok_count=$((ok_count + 1))
-note "网关就绪（WARP 本地 chat 200），隧道已在后台启动"
+note "网关已启动（内置 WARP），隧道已在后台启动"
 
 if [ -n "$PUBLIC_URL" ]; then
   note "验证公网隧道"
@@ -506,18 +495,8 @@ while :; do
         ;;
       limit)
         limit_count=$((limit_count + 1))
-        warn "周期探测 429，opencode2api 自行重试；刷新 WARP 出口（不重启网关）..."
-        try_warp_refresh || true
-        sleep 2
-        probe_once
-        if [ "$(verdict)" = "ok" ]; then
-          say "WARP 换 IP 后本地 200 已恢复"
-          ok_count=$((ok_count + 1))
-          fail_count=0
-          limit_count=0
-        elif [ "$limit_count" -ge 2 ]; then
-          rotate "连续 $limit_count 次周期探测 429：${PROBE_BODY:0:200}" fast
-        fi
+        fail_count=0
+        warn "周期探测 429，交给内置 WARP 换出口（不重启网关、不交班）"
         ;;
       *)
         fail_count=$((fail_count + 1))
