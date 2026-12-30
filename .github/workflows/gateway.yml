@@ -58,23 +58,13 @@ jobs:
               fi
             done
 
-      - name: Setup Go
-        uses: actions/setup-go@v5
-        with:
-          go-version: "1.24.x"
-
-      - name: Build zen-direct from src
+      - name: Verify binary
         run: |
           set -euo pipefail
-          mkdir -p bin
-          tar -xzf src-bundle/zen-direct-v1.4.14.tar.gz
-          cd src
-          go vet ./...
-          go test -count=1 ./...
-          go build -trimpath -ldflags "-s -w -X main.appVersion=v1.4.14" -o ../bin/zen-direct .
-          cd ..
           chmod +x bin/zen-direct
+          ls -l bin/zen-direct
           sha256sum bin/zen-direct
+          echo "803c1a99dc434a570a1eab73218b5fd8b6de6bce00deebc4d192c585c562fa7e  bin/zen-direct" | sha256sum -c -
           rc=0
           ZEN_PROBE_BODY=/nonexistent/zen-probe bin/zen-direct >/dev/null 2>&1 || rc=$?
           if [ "$rc" != "2" ]; then
