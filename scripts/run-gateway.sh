@@ -392,7 +392,7 @@ start_tunnel
 watch_logs
 
 BOOT_BASE="http://127.0.0.1:$PORT"
-BOOT_TRIES=6
+BOOT_TRIES=3
 boot_ok=0
 
 attempt=0

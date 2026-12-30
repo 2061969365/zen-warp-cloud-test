@@ -9,6 +9,10 @@ on:
         description: "运行时长上限（秒）"
         required: false
         default: "10800"
+      boot_retry:
+        description: "boot 阶段自动换 runner 重试序号（内部用，勿手填）"
+        required: false
+        default: "0"
   schedule:
     - cron: "*/20 * * * *"
 
@@ -18,7 +22,7 @@ permissions:
 
 concurrency:
   group: ci
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 env:
   PORT: "8081"
@@ -234,6 +238,7 @@ jobs:
         if: always() && !cancelled()
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BOOT_RETRY: ${{ inputs.boot_retry || '0' }}
         run: |
           reason="$(sed -E 's#https?://[^ ]+#<redacted>#g; s#([0-9]{1,3}\.){3}[0-9]{1,3}#<redacted>#g' run/rotate.flag 2>/dev/null || echo '退出但没留原因（被硬超时或异常杀掉）')"
           {
@@ -250,9 +255,15 @@ jobs:
             exit 0
           fi
 
+          next_retry="$BOOT_RETRY"
           if [ ! -f run/serve-ok ]; then
-            echo "::error::本次 run 从未成功提供服务，停止自动交班（不再拉起下一个 run）"
-            exit 0
+            # boot 未成功：换 GitHub runner（新公网出口 IP）有界重试；最多 5 台/波，靠 cron 重置下一波
+            if [ "${BOOT_RETRY:-0}" -ge 4 ]; then
+              echo "::warning::连续 $((BOOT_RETRY + 1)) 台 runner 起手未就绪，本波交班暂停，等下一次 cron（20 分钟内）自动重试"
+              exit 0
+            fi
+            next_retry="$((BOOT_RETRY + 1))"
+            echo "::notice::起手未就绪（多为 WARP 出口 429），交班换第 $next_retry 台重试 runner（带 boot_retry=$next_retry）"
           fi
 
           code="$(curl -sS -o /dev/null -w '%{http_code}' -X POST \
@@ -260,8 +271,8 @@ jobs:
             -H "Accept: application/vnd.github+json" \
             -H "X-GitHub-Api-Version: 2022-11-28" \
             "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/workflows/gateway.yml/dispatches" \
-            -d "{\"ref\":\"${GITHUB_REF_NAME:-main}\"}" || echo 000)"
-          echo "dispatch next run -> HTTP $code"
+            -d "{\"ref\":\"${GITHUB_REF_NAME:-main}\",\"inputs\":{\"boot_retry\":\"$next_retry\"}}" || echo 000)"
+          echo "dispatch next run (boot_retry=$next_retry) -> HTTP $code"
           if [ "$code" != "204" ]; then
             echo "::warning::下一次运行没派出去（HTTP $code），靠 cron 补位"
           fi
